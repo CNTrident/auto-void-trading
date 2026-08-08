@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "auto_void_trading",
+  "version": "${version}",
+  "name": "Auto Void Trading",
+  "description": "Client-side End gateway void-trading automation with Quick Shulker inventory support.",
+  "authors": ["CNTrident"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.cntrident.autovoidtrading.AutoVoidTradingClient"]
+  },
+  "mixins": ["auto_void_trading.mixins.json"],
+  "depends": {
+    "fabricloader": "*",
+    "minecraft": "26.1.2",
+    "java": ">=25",
+    "fabric-api": "*",
+    "quickshulker": "*",
+    "itemscroller": "*",
+    "malilib": "*"
+  }
+}

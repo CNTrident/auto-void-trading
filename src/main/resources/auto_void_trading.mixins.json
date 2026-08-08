@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "package": "com.cntrident.autovoidtrading.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ClientPacketListenerMixin",
+    "FramerateLimitTrackerMixin",
+    "KeyboardHandlerMixin",
+    "MinecraftAttackMixin",
+    "MinecraftScreenMixin",
+    "ScreenMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
