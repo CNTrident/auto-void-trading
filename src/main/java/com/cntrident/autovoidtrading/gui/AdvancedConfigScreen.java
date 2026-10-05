@@ -39,7 +39,8 @@ public final class AdvancedConfigScreen extends Screen {
             List.of(
                     new Setting("villagerSearchDistance", "gui.auto_void_trading.setting.villager_distance"),
                     new Setting("trappedChestSearchDistance", "gui.auto_void_trading.setting.chest_distance"),
-                    new Setting("trappedChestSearchTicks", "gui.auto_void_trading.setting.chest_search_wait"))
+                    new Setting("trappedChestSearchTicks", "gui.auto_void_trading.setting.chest_search_wait")),
+            List.of(new Setting("returnCooldownSeconds", "gui.auto_void_trading.setting.return_cooldown"))
     );
 
     private static final List<String> STAGES = List.of(
@@ -53,7 +54,8 @@ public final class AdvancedConfigScreen extends Screen {
             "gui.auto_void_trading.page.stages",
             "gui.auto_void_trading.page.timing",
             "gui.auto_void_trading.page.retries",
-            "gui.auto_void_trading.page.distances"
+            "gui.auto_void_trading.page.distances",
+            "gui.auto_void_trading.page.return"
     );
 
     @Nullable private final Screen previous;
@@ -115,6 +117,7 @@ public final class AdvancedConfigScreen extends Screen {
         config.syncTimeoutTicks = integer("syncTimeoutTicks", config.syncTimeoutTicks);
         config.gatewayArmTicks = integer("gatewayArmTicks", config.gatewayArmTicks);
         config.postTeleportTradeDelayTicks = integer("postTeleportTradeDelayTicks", config.postTeleportTradeDelayTicks);
+        config.returnCooldownSeconds = decimal("returnCooldownSeconds", config.returnCooldownSeconds);
         config.trappedChestResponseTicks = integer("trappedChestResponseTicks", config.trappedChestResponseTicks);
         config.trappedChestSearchTicks = integer("trappedChestSearchTicks", config.trappedChestSearchTicks);
         config.postChestGatewayTimeoutTicks = integer("postChestGatewayTimeoutTicks", config.postChestGatewayTimeoutTicks);
@@ -157,6 +160,7 @@ public final class AdvancedConfigScreen extends Screen {
         values.put("syncTimeoutTicks", Integer.toString(config.syncTimeoutTicks));
         values.put("gatewayArmTicks", Integer.toString(config.gatewayArmTicks));
         values.put("postTeleportTradeDelayTicks", Integer.toString(config.postTeleportTradeDelayTicks));
+        values.put("returnCooldownSeconds", Double.toString(config.returnCooldownSeconds));
         values.put("trappedChestResponseTicks", Integer.toString(config.trappedChestResponseTicks));
         values.put("trappedChestSearchTicks", Integer.toString(config.trappedChestSearchTicks));
         values.put("postChestGatewayTimeoutTicks", Integer.toString(config.postChestGatewayTimeoutTicks));
@@ -198,7 +202,7 @@ public final class AdvancedConfigScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (minecraft != null) minecraft.setScreen(previous);
+        if (minecraft != null) minecraft.gui.setScreen(previous);
     }
 
     @Override

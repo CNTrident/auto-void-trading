@@ -26,7 +26,7 @@ public abstract class KeyboardHandlerMixin {
         // Do not intercept the key while a text field is being edited. Container screens remain
         // responsive, especially so an already-running automation can always be stopped there.
         if (!AutomationManager.INSTANCE.isRunning()
-                && (client.screen instanceof ConfigScreen || isTyping(client.screen))) return;
+                && (client.gui.screen() instanceof ConfigScreen || isTyping(client.gui.screen()))) return;
 
         // Consume press/repeat/release for this key, but toggle only on the initial press.
         if (action == GLFW.GLFW_PRESS) AutomationManager.INSTANCE.toggle(client);

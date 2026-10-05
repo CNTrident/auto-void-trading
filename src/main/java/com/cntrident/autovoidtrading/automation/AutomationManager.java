@@ -50,6 +50,10 @@ public final class AutomationManager {
 
     public enum State {
         IDLE,
+        EXPAND_STACKED_BOXES,
+        WAIT_SPLIT_PICK,
+        WAIT_SPLIT_ONE,
+        WAIT_SPLIT_RETURN,
         SEEK_VILLAGER,
         WAIT_MERCHANT,
         READ_OFFERS,
@@ -95,11 +99,14 @@ public final class AutomationManager {
     private Identifier targetEnchantmentId;
     private UUID boundVillagerUuid;
     private OfferSelector.Selection selected;
-    private String offerFingerprint = "";
+    private OfferSelector.Quote offerQuote;
+    private final ReturnGate returnGate = new ReturnGate();
+    private boolean outboundTeleportSeen;
     private int emeraldCost;
     private int plannedTrades;
     private int plannedOutputItems;
     private int completedTrades;
+    private boolean materialsExhausted;
     private int emeraldStacksToWithdrawForSpace;
     private int emeraldStacksWithdrawnForSpace;
     private List<IngredientNeed> ingredientNeeds = List.of();
@@ -111,6 +118,8 @@ public final class AutomationManager {
     private List<Integer> boxSlots = List.of();
     private int boxIndex;
     private int activeBoxInventorySlot = -1;
+    // Keep filling this destination across menu closes and trading rounds.
+    private int preferredOutputBoxSlot = -1;
     private int resultInventorySlot = -1;
     private int resultSlotCountBefore;
     private int resultPlacementCount;
@@ -143,6 +152,10 @@ public final class AutomationManager {
     private long boxCloseRevision;
     private int boxClosedAt;
     private boolean stopRequested;
+    private State afterExpansionState = State.SEEK_VILLAGER;
+    private int splitSource, splitDestination;
+    private ItemStack splitTemplate = ItemStack.EMPTY;
+    private boolean stackedBoxNoticeSent;
     private String status = "空闲";
 
     private AutomationManager() {
@@ -154,6 +167,7 @@ public final class AutomationManager {
 
     public boolean shouldBlockAttack() {
         return switch (state) {
+            case EXPAND_STACKED_BOXES, WAIT_SPLIT_PICK, WAIT_SPLIT_ONE, WAIT_SPLIT_RETURN -> true;
             case WAIT_MERCHANT, READ_OFFERS, WAIT_CLOSE_FOR_WITHDRAW,
                  OPEN_EMERALD_BOX, WAIT_EMERALD_BOX, WITHDRAW_EMERALD,
                  WAIT_EMERALD_CLICK, CLOSE_EMERALD_BOX, REOPEN_BOUND_VILLAGER,
@@ -214,11 +228,13 @@ public final class AutomationManager {
             }
             targetEnchantmentId = enchantmentId;
         }
+        preferredOutputBoxSlot = -1;
         progress.start(config.cycleCount);
         age = 0;
         stopRequested = false;
         clearRound();
-        state = State.SEEK_VILLAGER;
+        afterExpansionState = State.SEEK_VILLAGER;
+        state = State.EXPAND_STACKED_BOXES;
         status = "等待最近的村民";
         client.player.sendSystemMessage(Component.translatable(
                 "message.auto_void_trading.started", progress.requested()));
@@ -242,6 +258,10 @@ public final class AutomationManager {
         for (int transition = 0; transition < 32 && isRunning(); transition++) {
             State before = state;
             switch (state) {
+                case EXPAND_STACKED_BOXES -> expandStackedBoxes(client);
+                case WAIT_SPLIT_PICK -> waitSplitPickup(client);
+                case WAIT_SPLIT_ONE -> waitSplitOne(client);
+                case WAIT_SPLIT_RETURN -> waitSplitReturn(client);
                 case SEEK_VILLAGER -> seekVillager(client);
                 case WAIT_MERCHANT -> waitMerchant(client, false);
                 case READ_OFFERS -> readOffers(client, false);
@@ -340,18 +360,24 @@ public final class AutomationManager {
             return;
         }
         OfferSelector.Selection current = match.get();
-        String currentFingerprint = OfferSelector.fingerprint(current);
-        if (revalidating && !offerFingerprint.equals(currentFingerprint)) {
-            fail(client, "准备交易原料后村民报价发生变化");
-            return;
+        if (revalidating && (offerQuote == null || !offerQuote.matches(current))) {
+            // This menu is still loaded: safely plan again using the cheapest current quote.
+            revalidating = false;
+            warnStrategy(client, "重新打开菜单后报价变化，已重新选择当前最便宜的匹配报价并计算原料。 ");
         }
         selected = current;
         emeraldCost = current.emeraldCost();
         selectedResultTemplate = current.offer().getResult().copy();
-        offerFingerprint = currentFingerprint;
+        offerQuote = OfferSelector.Quote.capture(current);
         TradeBatchPlan batch;
         try {
-            batch = TradeBatchPlan.toOfferLimit(current.offer().getUses(), current.offer().getMaxUses(),
+            int remaining = current.offer().getMaxUses() - current.offer().getUses();
+            int affordable = affordableTrades(client.player, current.offer().getCostA(), current.offer().getCostB(), remaining, true);
+            materialsExhausted = affordable < remaining;
+            if (affordable == 0) {
+                endForMaterials(client); return;
+            }
+            batch = TradeBatchPlan.toOfferLimit(0, affordable,
                     emeraldCost, current.offer().getResult().getCount());
         } catch (IllegalArgumentException exception) {
             fail(client, "目标报价的交易数量超出安全范围");
@@ -442,6 +468,7 @@ public final class AutomationManager {
             int inventorySlot = boxSlots.get(boxIndex++);
             if (openBox(client, inventorySlot, State.WAIT_EMERALD_BOX)) return;
         }
+        if (canExpand(client, State.OPEN_EMERALD_BOX)) return;
         if (firstMissingIngredient(client.player) == null) {
             state = State.REOPEN_BOUND_VILLAGER;
         } else {
@@ -488,6 +515,21 @@ public final class AutomationManager {
     private boolean ingredientWithdrawalSatisfied(LocalPlayer player) {
         return firstMissingIngredient(player) == null
                 && emeraldStacksWithdrawnForSpace >= emeraldStacksToWithdrawForSpace;
+    }
+
+    private static int affordableTrades(LocalPlayer player, ItemStack first, ItemStack second, int limit, boolean includeBoxes) {
+        var needs = ingredientNeeds(first, second, 1);
+        int[] costs = needs.stream().mapToInt(IngredientNeed::required).toArray();
+        int[] available = needs.stream().mapToInt(need -> includeBoxes
+                ? InventoryUtils.countAllMatching(player.getInventory(), need.template())
+                : InventoryUtils.countDirectMatching(player.getInventory(), need.template())).toArray();
+        return TradeBatchPlan.limitByResources(limit, costs, available);
+    }
+
+    private void endForMaterials(Minecraft client) {
+        client.player.sendSystemMessage(Component.literal("现有材料已完成所有可支付交易，正常结束；不足一次完整报价的材料保留")
+                .withStyle(ChatFormatting.GREEN));
+        safeStop(client, false, "材料已用尽");
     }
 
     private IngredientNeed firstMissingIngredient(LocalPlayer player) {
@@ -547,6 +589,7 @@ public final class AutomationManager {
     private void prepareGatewayWait() {
         positionRevisionBaseline = NetworkTracker.positionRevision();
         gatewayArmedUntil = Integer.MIN_VALUE;
+        outboundTeleportSeen = false;
         state = State.WAIT_GATEWAY;
         status = "等待进入末地折跃门";
     }
@@ -559,8 +602,13 @@ public final class AutomationManager {
         if (nearEndGateway(client)) gatewayArmedUntil = age + ClientConfig.get().gatewayArmTicks;
         boolean jumped = NetworkTracker.positionRevision() > positionRevisionBaseline
                 && NetworkTracker.lastPositionJumpSquared() >= teleportDistanceSquared();
+        if (!outboundTeleportSeen && age <= gatewayArmedUntil && jumped) {
+            outboundTeleportSeen = true;
+            // Include unloading, trading and storage time; never re-arm during those phases.
+            returnGate.start(age, ClientConfig.get().returnCooldownSeconds);
+        }
         boolean unloaded = findBoundEntity(client) == null;
-        if (age <= gatewayArmedUntil && jumped && unloaded) {
+        if (outboundTeleportSeen && unloaded) {
             gatewayCountdown.arm(ClientConfig.get().postTeleportTradeDelayTicks);
             state = State.GATEWAY_DELAY;
             status = "传送完成，等待 " + ClientConfig.get().postTeleportTradeDelayTicks + " tick";
@@ -588,18 +636,23 @@ public final class AutomationManager {
         }
         Optional<OfferSelector.Selection> current = OfferSelector.selectionAt(selected.index(),
                 menu.getOffers().get(selected.index()), targetItem, targetEnchantmentId);
-        if (current.isEmpty() || !offerFingerprint.equals(OfferSelector.fingerprint(current.get()))) {
+        if (current.isEmpty() || offerQuote == null || !offerQuote.matches(current.get())) {
             fail(client, "成交前报价失效或发生变化");
             return;
         }
         selected = current.get();
-        IngredientNeed missing = firstMissingIngredient(client.player);
-        if (missing != null) {
-            fail(client, "交易到本次上限前 " + missing.template().getHoverName().getString() + " 不足");
+        int affordable = affordableTrades(client.player, selected.offer().getCostA(), selected.offer().getCostB(), plannedTrades, false);
+        if (affordable == 0) {
+            materialsExhausted = true;
+            if (completedTrades > 0) finishTrading(client); else endForMaterials(client);
             return;
         }
+        if (affordable < plannedTrades) {
+            materialsExhausted = true; plannedTrades = affordable;
+            plannedOutputItems = affordable * selectedResultTemplate.getCount();
+        }
         if (merchantScreen == null || merchantScreen.getMenu() != menu) {
-            if (client.screen instanceof MerchantScreen currentScreen && currentScreen.getMenu() == menu) {
+            if (client.gui.screen() instanceof MerchantScreen currentScreen && currentScreen.getMenu() == menu) {
                 merchantScreen = currentScreen;
             } else {
                 fail(client, "Item Scroller 无法取得当前村民交易界面");
@@ -632,8 +685,9 @@ public final class AutomationManager {
         }
         int traded = menu.getOffers().get(selected.index()).getUses() - itemScrollerUsesBefore;
         if (traded > 0) {
-            if (traded < plannedTrades && !menu.getOffers().get(selected.index()).isOutOfStock()) {
-                fail(client, "Item Scroller 未能交易到本次上限，请检查交易原料和背包空间");
+            if (traded < plannedTrades && !menu.getOffers().get(selected.index()).isOutOfStock()
+                    && affordableTrades(client.player, selected.offer().getCostA(), selected.offer().getCostB(), 1, false) > 0) {
+                if (age >= deadline) fail(client, "Item Scroller 未完成可支付交易，请检查同步和背包空间");
                 return;
             }
             resultInventorySlots.clear();
@@ -643,14 +697,19 @@ public final class AutomationManager {
                     client.player.getInventory(), selectedResultTemplate);
             int expected = traded * selectedResultTemplate.getCount();
             if (produced < expected || resultInventorySlots.isEmpty()) {
-                fail(client, "Item Scroller 交易产物尚未完整同步到玩家背包");
+                if (age >= deadline) fail(client, "Item Scroller 交易产物尚未完整同步到玩家背包");
                 return;
             }
+            if (traded < plannedTrades) materialsExhausted = true;
             completedTrades = traded;
             finishTrading(client);
             return;
         }
-        if (age >= deadline) fail(client, "等待 Item Scroller 批量交易结果超时");
+        if (age >= deadline) {
+            if (affordableTrades(client.player, selected.offer().getCostA(), selected.offer().getCostB(), 1, false) == 0)
+                endForMaterials(client);
+            else fail(client, "等待 Item Scroller 批量交易结果超时");
+        }
     }
 
     private void pickResult(Minecraft client) {
@@ -720,19 +779,33 @@ public final class AutomationManager {
 
     private void openNextOutputBox(Minecraft client) {
         if (!selectNextResultSlot(client.player)) {
+            if (afterOutputStorageState == State.SIGNAL_TRAPPED_CHEST) returnGate.finishStorage();
             state = afterOutputStorageState;
             return;
         }
+        // Empty-box priority applies only when choosing a new destination. Reopen
+        // the previous one first and inspect its live slots before replacing it.
+        if (preferredOutputBoxSlot >= 0) {
+            if (InventoryUtils.isUsableShulker(client.player.getInventory().getItem(preferredOutputBoxSlot))
+                    && openBox(client, preferredOutputBoxSlot, State.WAIT_OUTPUT_BOX)) return;
+            preferredOutputBoxSlot = -1;
+        }
+        if (canExpand(client, State.OPEN_OUTPUT_BOX)) return;
         while (boxIndex < boxSlots.size()) {
             int inventorySlot = boxSlots.get(boxIndex++);
             if (inventorySlot == resultInventorySlot) continue;
-            if (openBox(client, inventorySlot, State.WAIT_OUTPUT_BOX)) return;
+            if (openBox(client, inventorySlot, State.WAIT_OUTPUT_BOX)) {
+                preferredOutputBoxSlot = inventorySlot;
+                return;
+            }
         }
+        if (canExpand(client, State.OPEN_OUTPUT_BOX)) return;
         state = afterOutputStorageState;
         if (afterOutputStorageState == State.REOPEN_BOUND_VILLAGER) {
             status = "潜影盒空间不足，已有目标物品部分保留在背包";
             warnStrategy(client, "交易前清理未能存下全部已有目标物品：剩余物品保留在背包，重新验证后继续。 ");
         } else {
+            returnGate.finishStorage();
             status = "潜影盒空间不足，剩余产物保留在背包";
             warnStrategy(client, "潜影盒没有可用空间：剩余交易产物将保留在普通背包，流程继续。 ");
         }
@@ -745,31 +818,61 @@ public final class AutomationManager {
         }
         int menuSlot = client.player.containerMenu.findSlot(
                 client.player.getInventory(), resultInventorySlot).orElse(-1);
-        if (menuSlot < 0 || client.player.getInventory().getItem(resultInventorySlot).isEmpty()) {
+        if (menuSlot < 0 || client.player.containerMenu.getSlot(menuSlot).getItem().isEmpty()) {
             closeBox(client, afterOutputStorageState);
             return;
         }
+        if (!outputBoxHasRoom(client)) {
+            preferredOutputBoxSlot = -1;
+            // Do not retry this full box from the cached candidate list.
+            int fullSlot = activeBoxInventorySlot;
+            boxSlots = boxSlots.stream().filter(slot -> slot != fullSlot).toList();
+            boxIndex = 0;
+            closeBox(client, State.OPEN_OUTPUT_BOX);
+            return;
+        }
+        resultSlotCountBefore = client.player.containerMenu.getSlot(menuSlot).getItem().getCount();
         sendInput(client, client.player.containerMenu, menuSlot, 0,
                 ContainerInput.QUICK_MOVE, State.WAIT_OUTPUT_CLICK);
     }
 
     private void waitOutputClick(Minecraft client) {
-        if (clickSettled(client)) {
-            if (client.player.getInventory().getItem(resultInventorySlot).isEmpty()) {
-                if (selectNextResultSlot(client.player)) {
-                    state = State.DEPOSIT_OUTPUT;
-                } else {
-                    closeBox(client, afterOutputStorageState);
-                }
-            } else {
-                closeBox(client, State.OPEN_OUTPUT_BOX);
-            }
-        } else if (age >= deadline) fail(client, "回存交易产物时同步超时");
+        if (!clickSettled(client)) {
+            if (age >= deadline) fail(client, "回存交易产物时同步超时");
+            return;
+        }
+        int slot = client.player.containerMenu.findSlot(client.player.getInventory(), resultInventorySlot).orElse(-1);
+        ItemStack remaining = slot < 0 ? client.player.getInventory().getItem(resultInventorySlot)
+                : client.player.containerMenu.getSlot(slot).getItem();
+        if (remaining.isEmpty() || remaining.getCount() < resultSlotCountBefore) {
+            // A partially moved stack is also progress: keep filling this same box.
+            state = State.DEPOSIT_OUTPUT;
+        } else if (!outputBoxHasRoom(client)) {
+            preferredOutputBoxSlot = -1;
+            int fullSlot = activeBoxInventorySlot;
+            boxSlots = boxSlots.stream().filter(candidate -> candidate != fullSlot).toList();
+            boxIndex = 0;
+            closeBox(client, State.OPEN_OUTPUT_BOX);
+        } else if (age >= deadline) {
+            fail(client, "回存交易产物时同步超时");
+        }
+    }
+
+    private boolean outputBoxHasRoom(Minecraft client) {
+        var slots = client.player.containerMenu.slots;
+        for (int i = 0; i < Math.min(InventoryUtils.SHULKER_SLOTS, slots.size()); i++) {
+            ItemStack stored = slots.get(i).getItem();
+            if (stored.isEmpty() || ItemStack.isSameItemSameComponents(stored, selectedResultTemplate)
+                    && stored.getCount() < stored.getMaxStackSize()) return true;
+        }
+        return false;
     }
 
     private boolean selectNextResultSlot(LocalPlayer player) {
-        for (int slot : resultInventorySlots) {
-            if (!player.getInventory().getItem(slot).isEmpty()) {
+        for (int slot = 0; slot < InventoryUtils.PLAYER_SLOTS; slot++) {
+            int menuSlot = player.containerMenu.findSlot(player.getInventory(), slot).orElse(-1);
+            ItemStack stack = menuSlot < 0 ? player.getInventory().getItem(slot) : player.containerMenu.getSlot(menuSlot).getItem();
+            if (!stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, selectedResultTemplate)) {
                 resultInventorySlot = slot;
                 return true;
             }
@@ -780,6 +883,10 @@ public final class AutomationManager {
 
     private void signalTrappedChest(Minecraft client) {
         if (client.player.containerMenu != client.player.inventoryMenu) return;
+        if (!returnGate.ready(age)) {
+            status = returnGate.remaining(age) > 0 ? "等待折跃门剩余冷却：" + returnGate.remaining(age) + " tick" : "等待产物收纳完成";
+            return;
+        }
         trackVerticalLag(client);
         if (postChestGatewayConfirmed(client)) {
             finishCycle(client);
@@ -1019,6 +1126,9 @@ public final class AutomationManager {
     }
 
     private void completeVerifiedCycle(Minecraft client) {
+        if (materialsExhausted) {
+            progress.finishOne(); endForMaterials(client); return;
+        }
         if (progress.finishOne()) {
             client.player.sendSystemMessage(Component.translatable(
                     "message.auto_void_trading.completed", progress.completed()).withStyle(ChatFormatting.GREEN));
@@ -1026,7 +1136,8 @@ public final class AutomationManager {
             return;
         }
         clearRound();
-        state = State.SEEK_VILLAGER;
+        afterExpansionState = State.SEEK_VILLAGER;
+        state = State.EXPAND_STACKED_BOXES;
         status = "等待最近的村民";
     }
 
@@ -1074,6 +1185,11 @@ public final class AutomationManager {
                 && age > boxClosedAt
                 && (NetworkTracker.revision() > boxCloseRevision
                 || age >= boxClosedAt + ClientConfig.get().boxCloseFallbackTicks)) {
+            if (afterBoxCloseState == State.SIGNAL_TRAPPED_CHEST) {
+                // Recheck after closing the box, before authorizing any return interaction.
+                if (selectNextResultSlot(client.player)) { state = State.OPEN_OUTPUT_BOX; return; }
+                returnGate.finishStorage();
+            }
             state = afterBoxCloseState;
         } else if (age >= deadline) {
             fail(client, "等待潜影盒关闭与库存同步超时");
@@ -1102,10 +1218,105 @@ public final class AutomationManager {
 
     private void waitInventoryMenu(Minecraft client, State next) {
         if (client.player.containerMenu == client.player.inventoryMenu) {
-            state = next;
+            afterExpansionState = next;
+            state = State.EXPAND_STACKED_BOXES;
         } else if (age >= deadline) {
             fail(client, "等待容器关闭超时");
         }
+    }
+
+    private List<InventoryUtils.RequiredStack> expansionRequirements() {
+        return ingredientNeeds.stream().map(need -> new InventoryUtils.RequiredStack(
+                need.template(), need.required(), 0)).toList();
+    }
+    private int neededStackedBox(Minecraft client, State next) {
+        if (next == State.OPEN_EMERALD_BOX)
+            return InventoryUtils.stackedIngredientBox(client.player.getInventory(), expansionRequirements());
+        if (next == State.OPEN_OUTPUT_BOX && selectNextResultSlot(client.player)) {
+            if (preferredOutputBoxSlot >= 0 && InventoryUtils.isUsableShulker(
+                    client.player.getInventory().getItem(preferredOutputBoxSlot))) return -1;
+            return InventoryUtils.stackedOutputBox(client.player.getInventory(), selectedResultTemplate);
+        }
+        return -1;
+    }
+    private boolean canExpand(Minecraft client, State next) {
+        int empty = 0;
+        for (int i = 0; i < InventoryUtils.PLAYER_SLOTS; i++)
+            if (client.player.getInventory().getItem(i).isEmpty()) empty++;
+        if (empty <= 1 || neededStackedBox(client, next) < 0) return false;
+        afterExpansionState = next; state = State.EXPAND_STACKED_BOXES; return true;
+    }
+    private void resumeAfterExpansion(Minecraft client) {
+        if (afterExpansionState == State.OPEN_OUTPUT_BOX)
+            boxSlots = InventoryUtils.destinationBoxes(client.player.getInventory(), targetItem);
+        else if (afterExpansionState == State.OPEN_EMERALD_BOX)
+            boxSlots = InventoryUtils.ingredientSourceBoxes(client.player.getInventory(), expansionRequirements());
+        boxIndex = 0; state = afterExpansionState;
+    }
+    private void expandStackedBoxes(Minecraft client) {
+        var player = client.player;
+        if (player.containerMenu != player.inventoryMenu) return;
+        if (!player.inventoryMenu.getCarried().isEmpty()) { fail(client, "展开潜影盒前光标不为空"); return; }
+        splitSource = neededStackedBox(client, afterExpansionState);
+        splitDestination = InventoryUtils.firstEmptyInventorySlot(player.getInventory());
+        int emptySlots = 0;
+        for (int i = 0; i < InventoryUtils.PLAYER_SLOTS; i++) if (player.getInventory().getItem(i).isEmpty()) emptySlots++;
+        if (emptySlots <= 1) splitDestination = -1;
+        if (splitSource < 0 || splitDestination < 0) {
+            if (splitSource >= 0 && !stackedBoxNoticeSent) {
+                player.sendSystemMessage(Component.literal("背包空位不足，未展开的潜影盒堆叠保留；先使用单个盒子和背包空间")
+                        .withStyle(ChatFormatting.YELLOW));
+                stackedBoxNoticeSent = true;
+            }
+            if (afterExpansionState == State.OPEN_OUTPUT_BOX) {
+                boxSlots = InventoryUtils.destinationBoxes(player.getInventory(), targetItem); boxIndex = 0;
+            } else if (afterExpansionState == State.OPEN_EMERALD_BOX) {
+                boxSlots = InventoryUtils.ingredientSourceBoxes(player.getInventory(), ingredientNeeds.stream()
+                        .map(need -> new InventoryUtils.RequiredStack(need.template(), need.required(), need.template().is(Items.EMERALD)
+                                ? emeraldStacksToWithdrawForSpace : 0)).toList()); boxIndex = 0;
+            }
+            state = afterExpansionState; return;
+        }
+        splitTemplate = player.getInventory().getItem(splitSource).copy();
+        int sourceSlot = player.inventoryMenu.findSlot(player.getInventory(), splitSource).orElse(-1);
+        sendInput(client, player.inventoryMenu, sourceSlot, 0, ContainerInput.PICKUP, State.WAIT_SPLIT_PICK);
+        status = "逐个展开堆叠潜影盒";
+    }
+    private boolean splitMenuValid(Minecraft client) {
+        if (client.player.containerMenu == client.player.inventoryMenu) return true;
+        fail(client, "展开潜影盒时背包菜单被替换"); return false;
+    }
+    private void waitSplitPickup(Minecraft client) {
+        if (!splitMenuValid(client)) return;
+        var cursor = client.player.inventoryMenu.getCarried();
+        if (ItemStack.isSameItemSameComponents(cursor, splitTemplate) && cursor.getCount() == splitTemplate.getCount()
+                && client.player.getInventory().getItem(splitSource).isEmpty() && clickSettled(client)) {
+            int slot = client.player.inventoryMenu.findSlot(client.player.getInventory(), splitDestination).orElse(-1);
+            if (!client.player.getInventory().getItem(splitDestination).isEmpty()) { fail(client, "展开潜影盒目标槽被占用"); return; }
+            sendInput(client, client.player.inventoryMenu, slot, 1, ContainerInput.PICKUP, State.WAIT_SPLIT_ONE);
+        } else if (age >= deadline) fail(client, "取出潜影盒堆叠时同步超时");
+    }
+    private void waitSplitOne(Minecraft client) {
+        if (!splitMenuValid(client)) return;
+        var placed = client.player.getInventory().getItem(splitDestination);
+        var cursor = client.player.inventoryMenu.getCarried();
+        if (ItemStack.isSameItemSameComponents(placed, splitTemplate) && placed.getCount() == 1
+                && ItemStack.isSameItemSameComponents(cursor, splitTemplate) && cursor.getCount() == splitTemplate.getCount() - 1
+                && clickSettled(client)) {
+            if (!client.player.getInventory().getItem(splitSource).isEmpty()) { fail(client, "潜影盒原槽被占用，保留光标物品"); return; }
+            int slot = client.player.inventoryMenu.findSlot(client.player.getInventory(), splitSource).orElse(-1);
+            sendInput(client, client.player.inventoryMenu, slot, 0, ContainerInput.PICKUP, State.WAIT_SPLIT_RETURN);
+        } else if (age >= deadline) fail(client, "分离单个潜影盒时同步超时");
+    }
+    private void waitSplitReturn(Minecraft client) {
+        if (!splitMenuValid(client)) return;
+        var remainder = client.player.getInventory().getItem(splitSource);
+        if (client.player.inventoryMenu.getCarried().isEmpty() && ItemStack.isSameItemSameComponents(remainder, splitTemplate)
+                && remainder.getCount() == splitTemplate.getCount() - 1 && clickSettled(client)) {
+            splitTemplate = ItemStack.EMPTY; state = State.EXPAND_STACKED_BOXES;
+            // Resume immediately after one split; use that single box before requesting another.
+            resumeAfterExpansion(client);
+        } else if (age >= deadline) fail(client, "放回剩余潜影盒时同步超时；物品保留，请检查服务端堆叠规则");
     }
 
     private void sendInput(Minecraft client, AbstractContainerMenu menu, int slot, int button,
@@ -1287,11 +1498,14 @@ public final class AutomationManager {
     private void clearRound() {
         boundVillagerUuid = null;
         selected = null;
-        offerFingerprint = "";
+        offerQuote = null;
         emeraldCost = 0;
         plannedTrades = 0;
         plannedOutputItems = 0;
         completedTrades = 0;
+        materialsExhausted = false;
+        splitTemplate = ItemStack.EMPTY;
+        stackedBoxNoticeSent = false;
         emeraldStacksToWithdrawForSpace = 0;
         emeraldStacksWithdrawnForSpace = 0;
         ingredientNeeds = List.of();
@@ -1326,6 +1540,7 @@ public final class AutomationManager {
     }
 
     private void resetToIdle() {
+        preferredOutputBoxSlot = -1;
         state = State.IDLE;
         status = "空闲";
         stopRequested = false;

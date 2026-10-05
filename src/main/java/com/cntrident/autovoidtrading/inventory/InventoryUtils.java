@@ -108,10 +108,10 @@ public final class InventoryUtils {
         int result = countDirectMatching(inventory, template);
         for (int slot = 0; slot < PLAYER_SLOTS; slot++) {
             ItemStack box = inventory.getItem(slot);
-            if (!isUsableShulker(box)) continue;
+            if (!isExpandableShulker(box)) continue;
             for (ItemStack stored : storedItems(box)) {
                 if (ItemStack.isSameItemSameComponents(stored, template)) {
-                    result += stored.getCount();
+                    result += stored.getCount() * box.getCount();
                 }
             }
         }
@@ -127,7 +127,8 @@ public final class InventoryUtils {
             boolean matchingSpace = contents.stream().anyMatch(stack -> stack.is(target)
                     && stack.getCount() < stack.getMaxStackSize());
             boolean empty = contents.stream().anyMatch(ItemStack::isEmpty);
-            if (matchingSpace || empty) scores.add(new BoxScore(slot, matchingSpace ? 0 : 1));
+            boolean emptyBox = contents.stream().allMatch(ItemStack::isEmpty);
+            if (matchingSpace || empty) scores.add(new BoxScore(slot, emptyBox ? 0 : matchingSpace ? 1 : 2));
         }
         scores.sort(Comparator.comparingInt(BoxScore::priority).thenComparingInt(BoxScore::slot));
         return scores.stream().map(BoxScore::slot).toList();
@@ -232,10 +233,57 @@ public final class InventoryUtils {
     }
 
     public static boolean isUsableShulker(ItemStack stack) {
-        return stack.getCount() == 1
-                && stack.getItem() instanceof BlockItem blockItem
+        return stack.getCount() == 1 && isExpandableShulker(stack);
+    }
+    public static boolean isExpandableShulker(ItemStack stack) {
+        return stack.getItem() instanceof BlockItem blockItem
                 && blockItem.getBlock() instanceof ShulkerBoxBlock
-                && stack.get(DataComponents.CONTAINER_LOOT) == null;
+                && stack.get(DataComponents.CONTAINER_LOOT) == null
+                && stack.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).allItemsCopyStream().count() <= SHULKER_SLOTS;
+    }
+    public static int firstStackedShulker(Inventory inventory) {
+        for (int slot = 0; slot < PLAYER_SLOTS; slot++) {
+            var stack = inventory.getItem(slot);
+            if (stack.getCount() > 1 && isExpandableShulker(stack)) return slot;
+        }
+        return -1;
+    }
+    /** Only request a new source box after available single boxes cannot cover the need. */
+    public static int stackedIngredientBox(Inventory inventory, List<RequiredStack> needs) {
+        for (var need : needs) {
+            int available = countDirectMatching(inventory, need.template());
+            for (int i = 0; i < PLAYER_SLOTS; i++) {
+                var box = inventory.getItem(i);
+                if (isUsableShulker(box)) for (var stored : storedItems(box))
+                    if (ItemStack.isSameItemSameComponents(stored, need.template())) available += stored.getCount();
+            }
+            if (available >= need.requiredDirect() || available > countDirectMatching(inventory, need.template())) continue;
+            for (int i = 0; i < PLAYER_SLOTS; i++) {
+                var box = inventory.getItem(i);
+                if (box.getCount() > 1 && isExpandableShulker(box) && storedItems(box).stream()
+                        .anyMatch(s -> !s.isEmpty() && ItemStack.isSameItemSameComponents(s, need.template()))) return i;
+            }
+        }
+        return -1;
+    }
+    public static int stackedOutputBox(Inventory inventory, ItemStack output) {
+        if (output.isEmpty()) return -1;
+        for (int i = 0; i < PLAYER_SLOTS; i++) {
+            var box = inventory.getItem(i);
+            if (isUsableShulker(box) && storedItems(box).stream().allMatch(ItemStack::isEmpty)) return -1;
+        }
+        for (int i = 0; i < PLAYER_SLOTS; i++) {
+            var box = inventory.getItem(i);
+            if (box.getCount() > 1 && isExpandableShulker(box)
+                    && storedItems(box).stream().allMatch(ItemStack::isEmpty)) return i;
+        }
+        if (shulkerCapacity(inventory, output) > 0) return -1;
+        for (int i = 0; i < PLAYER_SLOTS; i++) {
+            var box = inventory.getItem(i);
+            if (box.getCount() > 1 && isExpandableShulker(box) && storedItems(box).stream().anyMatch(s ->
+                    s.isEmpty() || ItemStack.isSameItemSameComponents(s, output) && s.getCount() < s.getMaxStackSize())) return i;
+        }
+        return -1;
     }
 
     public static NonNullList<ItemStack> storedItems(ItemStack stack) {

@@ -26,6 +26,7 @@ public final class ClientConfig {
     public int syncTimeoutTicks = 80;
     public int gatewayArmTicks = 20;
     public int postTeleportTradeDelayTicks = 6;
+    public double returnCooldownSeconds = 2.0;
     public int trappedChestResponseTicks = 200;
     public int trappedChestSearchTicks = 600;
     public int postChestGatewayTimeoutTicks = 100;
@@ -80,6 +81,7 @@ public final class ClientConfig {
         syncTimeoutTicks = clamp(syncTimeoutTicks, 20, 1200);
         gatewayArmTicks = clamp(gatewayArmTicks, 1, 200);
         postTeleportTradeDelayTicks = clamp(postTeleportTradeDelayTicks, 1, 200);
+        returnCooldownSeconds = com.cntrident.autovoidtrading.automation.ReturnGate.sanitizeSeconds(returnCooldownSeconds);
         trappedChestResponseTicks = clamp(trappedChestResponseTicks, 20, 200);
         trappedChestSearchTicks = clamp(trappedChestSearchTicks, 20, 2400);
         postChestGatewayTimeoutTicks = clamp(postChestGatewayTimeoutTicks, 20, 600);

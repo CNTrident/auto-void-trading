@@ -7,3 +7,8 @@ logs/
 .tools/
 out/
 *.iml
+
+# Local diagnostics and runtime evidence
+*.log
+/validation/
+/mappings/

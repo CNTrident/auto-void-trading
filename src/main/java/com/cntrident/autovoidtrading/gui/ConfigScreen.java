@@ -72,7 +72,7 @@ public final class ConfigScreen extends Screen {
 
         addRenderableWidget(Button.builder(Component.translatable("gui.auto_void_trading.advanced"), button -> {
             save(false);
-            minecraft.setScreen(new AdvancedConfigScreen(this));
+            minecraft.gui.setScreen(new AdvancedConfigScreen(this));
         }).pos(left, top + 170).size(260, 20).build());
 
         addRenderableWidget(Button.builder(Component.translatable("gui.auto_void_trading.save"), button -> save())
@@ -171,7 +171,7 @@ public final class ConfigScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (minecraft != null) minecraft.setScreen(previous);
+        if (minecraft != null) minecraft.gui.setScreen(previous);
     }
 
     @Override

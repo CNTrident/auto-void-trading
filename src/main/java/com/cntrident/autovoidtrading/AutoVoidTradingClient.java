@@ -32,7 +32,7 @@ public final class AutoVoidTradingClient implements ClientModInitializer {
                 "key.auto_void_trading.toggle", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_GRAVE_ACCENT, category));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (OPEN_CONFIG.consumeClick()) {
-                if (!AutomationManager.INSTANCE.isRunning()) client.setScreen(new ConfigScreen(client.screen));
+                if (!AutomationManager.INSTANCE.isRunning()) client.gui.setScreen(new ConfigScreen(client.gui.screen()));
             }
             AutomationManager.INSTANCE.tick(client);
             if (AutomationManager.INSTANCE.isRunning()) {

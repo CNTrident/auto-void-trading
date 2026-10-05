@@ -20,6 +20,17 @@ public final class OfferSelector {
 
     public record Selection(int index, MerchantOffer offer, int emeraldCost) {
     }
+    public record Quote(int index, ItemStack first, ItemStack second, ItemStack output) {
+        public static Quote capture(Selection selection) {
+            var offer = selection.offer();
+            return new Quote(selection.index(), offer.getCostA().copy(), offer.getCostB().copy(), offer.getResult().copy());
+        }
+        public boolean matches(Selection selection) {
+            var offer = selection.offer();
+            return index == selection.index() && ItemStack.matches(first, offer.getCostA())
+                    && ItemStack.matches(second, offer.getCostB()) && ItemStack.matches(output, offer.getResult());
+        }
+    }
 
     public record Score(int totalCost, int outputCount, int index) implements Comparable<Score> {
         @Override
@@ -76,8 +87,4 @@ public final class OfferSelector {
         return false;
     }
 
-    public static String fingerprint(Selection selection) {
-        MerchantOffer offer = selection.offer();
-        return selection.index() + "|" + offer.getCostA() + "|" + offer.getCostB() + "|" + offer.getResult();
-    }
 }

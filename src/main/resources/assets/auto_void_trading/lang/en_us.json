@@ -62,7 +62,7 @@
   "gui.auto_void_trading.stage.4": "4. Keep the merchant menu while awaiting the first gateway",
   "gui.auto_void_trading.stage.5": "5. Delay after teleport, then trade to the Item Scroller limit",
   "gui.auto_void_trading.stage.6": "6. Close merchant and store this round's output where possible",
-  "gui.auto_void_trading.stage.7": "7. Find/click trapped chest and await its server open packet",
+  "gui.auto_void_trading.stage.7": "7. After storage and cooldown, click the trapped chest",
   "gui.auto_void_trading.stage.8": "8. Close the chest and await the mechanism gateway",
   "gui.auto_void_trading.stage.9": "9. Roll back on failure; then hold chest open and jump if needed",
   "gui.auto_void_trading.stage.10": "10. Verify position, finish the round, or start the next one",
@@ -75,5 +75,8 @@
   "message.auto_void_trading.stopped": "Auto Void Trading stopped",
   "message.auto_void_trading.completed": "Auto Void Trading completed %s cycles",
   "message.auto_void_trading.error": "Auto Void Trading error: %s",
-  "message.auto_void_trading.saved": "Auto Void Trading config saved"
+  "message.auto_void_trading.saved": "Auto Void Trading config saved",
+  "gui.auto_void_trading.page.return": "Return cooldown",
+  "gui.auto_void_trading.setting.return_cooldown": "Return cooldown (seconds)",
+  "gui.auto_void_trading.setting.return_cooldown.description": "Default 2 seconds; 0–60, decimals allowed. Starts at outbound teleport and runs during trading/storage. Chest interaction requires finished storage and elapsed cooldown; overflow stays in inventory. Changes apply at the next outbound teleport."
 }

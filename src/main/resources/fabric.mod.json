@@ -13,7 +13,7 @@
   "mixins": ["auto_void_trading.mixins.json"],
   "depends": {
     "fabricloader": "*",
-    "minecraft": "26.1.2",
+    "minecraft": "26.2",
     "java": ">=25",
     "fabric-api": "*",
     "quickshulker": "*",

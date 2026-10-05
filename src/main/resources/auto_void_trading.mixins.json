@@ -5,6 +5,7 @@
   "client": [
     "ClientPacketListenerMixin",
     "FramerateLimitTrackerMixin",
+    "GuiAccessor",
     "KeyboardHandlerMixin",
     "MinecraftAttackMixin",
     "MinecraftScreenMixin",

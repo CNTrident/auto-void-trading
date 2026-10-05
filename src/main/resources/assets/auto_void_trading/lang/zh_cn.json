@@ -62,7 +62,7 @@
   "gui.auto_void_trading.stage.4": "4. 保持商人菜单，等待交易前末地折跃门传送",
   "gui.auto_void_trading.stage.5": "5. 传送后延时，调用 Item Scroller 交易至上限",
   "gui.auto_void_trading.stage.6": "6. 关闭商人菜单并尽量将本轮产物回存潜影盒",
-  "gui.auto_void_trading.stage.7": "7. 搜索并点击陷阱箱，等待服务端开屏包",
+  "gui.auto_void_trading.stage.7": "7. 收纳完成且返程冷却结束后点击陷阱箱",
   "gui.auto_void_trading.stage.8": "8. 关闭陷阱箱，等待机关送入折跃门",
   "gui.auto_void_trading.stage.9": "9. 失败时回滚；达到上限后保持开箱并在必要时跳跃",
   "gui.auto_void_trading.stage.10": "10. 复核坐标变化，完成本轮或进入下一轮",
@@ -75,5 +75,8 @@
   "message.auto_void_trading.stopped": "自动虚空交易已停止",
   "message.auto_void_trading.completed": "自动虚空交易已完成 %s 轮",
   "message.auto_void_trading.error": "自动虚空交易错误：%s",
-  "message.auto_void_trading.saved": "自动虚空交易配置已保存"
+  "message.auto_void_trading.saved": "自动虚空交易配置已保存",
+  "gui.auto_void_trading.page.return": "返程冷却",
+  "gui.auto_void_trading.setting.return_cooldown": "传送后返程冷却（秒）",
+  "gui.auto_void_trading.setting.return_cooldown.description": "默认2秒，可设0–60秒，支持小数。远端传送后后台开始计时，交易与收纳时间均计入；产物收纳完成且冷却结束才点陷阱箱。盒子不足时剩余产物保留背包。更改从下一次远端传送生效。"
 }
