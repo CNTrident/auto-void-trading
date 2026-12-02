@@ -12,7 +12,7 @@
 - Item Scroller 及其前置 MaLiLib（客户端）。
 - Java 25。
 
-将 [3.1.16 成品](https://raw.githubusercontent.com/CNTrident/auto-void-trading/main/releases/auto_void_trading-fabric-26.2-3.1.16.jar) 放入客户端实例的 `mods` 文件夹，并安装上述前置。对应 SHA-256 见 [releases](releases)。
+从 [GitHub Release v3.1.16](https://github.com/CNTrident/auto-void-trading/releases/tag/v3.1.16) 下载 `auto_void_trading-fabric-26.2-3.1.16.jar`，放入客户端实例的 `mods` 文件夹并安装上述前置。发布页附安装包与源码 JAR 的 SHA-256。源码 JAR 供查阅，请勿放入 `mods`。
 
 模组不依赖 Litematica 或其他交易模组。Item Scroller 需要 MaLiLib。当前成品只支持 Minecraft 26.2，选择前置时也须匹配这个版本。本模组仅安装在客户端，不需要 Carpet 或假人交易指令。
 

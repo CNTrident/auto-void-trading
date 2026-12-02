@@ -1,5 +1,14 @@
 # 客户端虚空交易优化记录
 
+## 3.1.16-docs.1 · 2026-12-02
+
+- 发布文档从 3.1.16 修订为 3.1.16-docs.1。README 的安装入口更新为 [GitHub Release v3.1.16](https://github.com/CNTrident/auto-void-trading/releases/tag/v3.1.16)，仓库简介同步 Minecraft 26.2。
+- 首次创建 v3.1.16 的 GitHub Release、源码 JAR 及源码校验文件。安装包沿用已验证的 3.1.16，支持跨菜单和跨轮持续填充同一个潜影盒。
+- 安装包元数据和 SHA-256 已核对，源码 JAR 与 v3.1.16 标签中的主源码和资源逐项一致。构建和 27 项测试结果见 [验证记录](VALIDATION.md)。
+- 修改前备份位于工作区 `backups/auto-void-trading-3.1.16-before-github-release-2026-12-02-f62993a8/`，远端回滚标签为 `backup/pre-3.1.16-release-20261202-f62993a8`。
+
+## 交易功能演进
+
 以下仅记录本对话对独立客户端 Auto Void Trading 的优化，不包含 Carpet 假人交易功能。
 
 | 版本 | 功能变化 |
